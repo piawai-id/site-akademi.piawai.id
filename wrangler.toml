@@ -1,15 +1,15 @@
-name = "donatjs-learn"
+name = "site-akademi.piawai.id"
 main = "index.js"
-compatibility_date = "2026-12-01"
-routes = [{ pattern = "learn.donat.id", custom_domain = true }]
+compatibility_date = "2026-12-23"
+routes = [{ pattern = "akademi.piawai.id", custom_domain = true }]
 
 [assets]
 directory = "./public"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "learn"
-database_id = "1c107a0e-1956-406a-b55a-d686d7ac64fa"
+database_name = "akademi"
+database_id = "83e30887-9c40-452c-b077-db8ae23f3a0b"
 
 [observability]
 enabled = true
