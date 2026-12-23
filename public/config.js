@@ -1,13 +1,13 @@
 /* Konfigurasi LMS CBT dan Ujian Online (data saja). Dibaca kit jalur /lms/.
    appAkses = peran, menu per peran, kepemilikan data, delegasi. appLms = alur belajar. profilPublik = profil ber-slug. */
 var appInfo = {
-  "nama": "DonatJS Learn",
-  "organisasi": "DonatJS Learn",
+  "nama": "Akademi Piawai",
+  "organisasi": "Akademi Piawai",
   "deskripsi": "Kursus, ujian, dan sertifikat untuk admin, dosen, dan mahasiswa.",
   "prefix": "cbtlms",
   "login": true,
-  "kop": {"logo": "", "kota": "Jakarta", "alamat": ["Jl. Sawo No. 34, Jakarta", "Telp 087885073237 | learn@donat.id"]},
-  "profil": {"nama": "Tamu", "jabatan": "", "peran": "Tamu", "unit": "Lembaga Contoh", "email": "", "telepon": "", "bio": ""},
+  "kop": {"logo": "piawai", "kota": "Jakarta", "alamat": ["Jl. Sawo No. 34, Jakarta", "Telp 087885073237 | akademi@piawai.id"]},
+  "profil": {"nama": "Tamu", "jabatan": "", "peran": "Tamu", "unit": "Akademi Piawai", "email": "", "telepon": "", "bio": ""},
   "warna": {"Draf": "#8a8f98", "Belajar": "#2b9fc9", "Lulus": "#2e9e5b", "Berlaku": "#2e9e5b", "Dicabut": "#d64545", "Terbit": "#2e9e5b", "Belum dibaca": "#e08a1e", "Dibaca": "#8a8f98"}
 };
 
@@ -116,7 +116,7 @@ var appBeranda = {
   "tema": {"palet": "laut", "font": "sans", "sudut": "bulat", "kartu": "bayangan"},
   "hero": {"layout": "foto", "gen": "perpustakaan/0/scene", "gelap": 0.6, "tinggi": 460, "tinggiPonsel": 560},
   "gerak": {"hero": "geser", "kartu": "angkat"},
-  "ikonOpasitas": 0.12, "logo": "donat", "detik": 7,
+  "ikonOpasitas": 0.12, "logo": "piawai", "detik": 7,
   "slides": [],
   "kpi": [{"nama": "Kursus", "icon": "buku", "tb": "kursus"}],
   "kpi2": [],
