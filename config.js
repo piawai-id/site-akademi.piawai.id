@@ -1,7 +1,7 @@
 /* Konfigurasi LMS CBT dan Ujian Online (data saja). Dibaca kit jalur /lms/.
    appAkses = peran, menu per peran, kepemilikan data, delegasi. appLms = alur belajar. profilPublik = profil ber-slug. */
 // backend: DonatJS API (dibaca api.js)
-var appApi = {"url": "https://api.cenil.id", "db": "akademi", "publik": ["pengguna", "kursus", "materi", "unduhan"]};
+var appApi = {"url": "https://api.piawai.id", "db": "akademi", "publik": ["pengguna", "kursus", "materi", "unduhan"]};
 var appInfo = {
   "nama": "DonatJS Akademi",
   "organisasi": "DonatJS Akademi",
@@ -76,7 +76,7 @@ var profilPublik = {
 };
 
 // Login lewat portal SSO; token dan data ditangani api.js
-var appSso = {"server": "https://sso.cenil.id/", "slug": "akademi", "app": "akademi"};
+var appSso = {"server": "https://sso.piawai.id/", "slug": "akademi", "app": "akademi"};
 
 var appLms = {"kursus": "kursus", "materi": "materi", "soal": "soal", "peserta": "peserta", "sertifikat": "sertifikat", "terbit": "Terbit", "pelajar": "mahasiswa", "awalan": "LMS-"};
 
