@@ -1,6 +1,0 @@
-name = "site-akademi-piawai-id"
-compatibility_date = "2026-12-23"
-routes = [{ pattern = "akademi.piawai.id", custom_domain = true }]
-
-[assets]
-directory = "./public"
