@@ -1,4 +1,0 @@
-# app-akademi
-
-Frontend Akademi (DonatJS) untuk `akademi.cenil.id`. Login lewat SSO, data dari DonatJS API (`appApi` di `config.js`).
-Unggah isi folder ini ke repo GitHub Pages, seperti app-sso.
