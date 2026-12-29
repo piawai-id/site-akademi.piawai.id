@@ -1,183 +1,237 @@
-/* api.js: menghubungkan kit DonatJS ke Worker + D1 (/api), pengganti lms.data.js. Kit tidak diubah.
-   Data dimuat sekali saat halaman dibuka, dimuat ulang setelah setiap perubahan; tidak disimpan di localStorage. */
-var dataset = {};
-(function() {
-    var K = appInfo.prefix + '.';
-    var simpan = function(k, v) { if (v === null) { localStorage.removeItem(K + k); } else { localStorage.setItem(K + k, v); } };
-    var token = function() { return localStorage.getItem(K + 'token'); };
-    var hasil = function(status, teks) {
-        var j; try { j = JSON.parse(teks); } catch (x) { j = { status: false, msg: 'Server tidak dapat dihubungi' }; }
-        if (status !== 200 || !j.status) { var e = new Error(j.msg || 'Permintaan gagal'); e.kode = status; throw e; }
-        return j;
-    };
-    var post = function(body) {
-        var h = { 'Content-Type': 'application/json' };
-        if (token()) { h.Authorization = 'Bearer ' + token(); }
-        return fetch('/api', { method: 'POST', headers: h, body: JSON.stringify(body) }).then(function(r) { return r.text().then(function(t) { return hasil(r.status, t); }); });
-    };
-    var pasang = function(j) {
-        dataset = j.dataset;
-        simpan('auth_session', j.user ? JSON.stringify({ email: String(j.user.email).toLowerCase(), name: j.user.nama, at: Date.now() }) : null);
-        if (!j.user) { simpan('token', null); }
-    };
-    var muat = function() { return post({ mod: 'boot' }).then(pasang); };
-    var gagal = function(e) { d.info(e.message); if (e.kode === 401) { keluar(); } };
-    var ke = function(rute) { window.location.href = window.location.pathname + '?' + rute; };
-    var keluar = function() {
-        var selesai = function() { simpan('token', null); simpan('auth_session', null); ke('beranda/beranda/1'); };
-        post({ mod: 'logout' }).then(selesai, selesai);
-    };
+/* api.js - menghubungkan aplikasi DonatJS dengan DonatJS API. Sama persis di semua aplikasi; bedanya hanya di config.js:
+   appApi = {url, db}; appSso.klien = portal SSO; appSso.server = aplikasi klien.
+   Data dan hak akses dari server; di peramban hanya token yang disimpan. Muat SETELAH semua skrip kit. */
+(function () {
+    var URL_API = window.DONAT_API || appApi.url, DB = appApi.db;
+    var KUNCI = appInfo.prefix + '.token';
+    var S = auth.sso, PORTAL = S.penerbit();
 
-    // muatan awal sinkron: skrip berikutnya (auth.js, menu.js) langsung memakai dataset
-    var awal = function() {
-        var x = new XMLHttpRequest();
-        x.open('POST', '/api', false);
-        x.setRequestHeader('Content-Type', 'application/json');
-        if (token()) { x.setRequestHeader('Authorization', 'Bearer ' + token()); }
-        x.send(JSON.stringify({ mod: 'boot' }));
-        pasang(hasil(x.status, x.responseText));
-    };
-    try {
-        try { awal(); } catch (e) { if (e.kode !== 401) { throw e; } simpan('token', null); simpan('auth_session', null); awal(); }
-    } catch (e) {
-        document.getElementById('content').textContent = 'Data gagal dimuat: ' + e.message;
-        throw e;
+    function token() { try { return localStorage.getItem(KUNCI) || ''; } catch (e) { return ''; } }
+    function simpanToken(t) { try { if (t) { localStorage.setItem(KUNCI, t); } else { localStorage.removeItem(KUNCI); } } catch (e) {} }
+
+    // data ada = POST {data}; tanpa data = GET
+    function panggil(path, data) {
+        var h = {};
+        if (data) { h['Content-Type'] = 'application/json'; }
+        if (token()) { h.Authorization = 'Bearer ' + token(); }
+        return fetch(URL_API + path, { method: data ? 'POST' : 'GET', headers: h, body: data ? JSON.stringify({ data: data }) : undefined })
+            .catch(function () { throw new Error('Server tidak dapat dihubungi'); })
+            .then(function (r) {
+                return r.json().catch(function () { return {}; }).then(function (j) {
+                    if (j.status) { return j; }
+                    var e = new Error(j.msg || 'Gagal'); e.status = r.status; throw e;
+                });
+            });
+    }
+    function sso(aksi, data) { return panggil('/sso/auth/' + aksi, data).then(function (r) { return r.data[0]; }); }
+
+    // tidak memakai dataset tersimpan di peramban; sisa data demo dibuang
+    d.service.loaded = true;
+    ['dataset', 'auth_users', 'auth_reset', 'auth_fail'].forEach(function (k) { try { localStorage.removeItem(appInfo.prefix + '.' + k); } catch (e) {} });
+
+    var saya = null; // akun yang login: {id (di sso), email, nama, peran}
+    var kolom = {};  // kolom yang boleh dikirim per tabel, menurut server
+
+    function baris(tb, o) {
+        var r = ui.kosong(tb);
+        Object.keys(r).forEach(function (k) { if (o[k] !== null && o[k] !== undefined) { r[k] = o[k]; } });
+        return r;
+    }
+    function kosongkan() { Object.keys(dataset).forEach(function (tb) { dataset[tb].data = []; }); }
+    function lupakan() { simpanToken(''); auth.db.del('auth_session'); saya = null; kosongkan(); }
+
+    // tabel yang tidak boleh dibaca peran ini dianggap kosong
+    function muatTabel(tb) {
+        return panggil('/' + DB + '/' + tb + '/table').then(function (r) {
+            kolom[tb] = r.tipe.map(function (t) { return t.id; }).filter(function (k) { return k !== 'id'; });
+            dataset[tb].data = r.data.map(function (o) { return baris(tb, o); });
+        }, function (e) { if (e.status !== 403) { throw e; } dataset[tb].data = []; });
+    }
+    function muat() {
+if (!token()) {
+    lupakan();
+    return Promise.all((appApi.publik || []).map(muatTabel)).catch(function (e) { d.info(e.message); });
+}
+       
+        return sso('saya', { klien: DB }).then(function (u) {
+            saya = u;
+            return Promise.all(Object.keys(dataset).map(muatTabel)).then(function () {
+                auth.db.set('auth_session', { email: u.email.toLowerCase(), name: u.nama, at: Date.now() });
+            });
+        }).catch(function (e) {
+            if (e.status === 401 || e.status === 403) { lupakan(); }
+            d.info(e.message);
+        });
+    }
+    function masuk(t) {
+        simpanToken(t);
+        return muat().then(function () {
+            if (!saya) { throw new Error('Akun tidak dapat masuk ke ' + appInfo.nama); }
+            auth._menu = null;
+            navigate(auth.izin('beranda', 'dashboard') ? auth.rute.setelah : auth.rute.beranda);
+        });
     }
 
-    // satu pintu data DonatJS: baca dari dataset, tulis ke server
-    d.service.loaded = true;
-    d.service.req = function(p, cb) {
-        var tb = p.mod === 'table' ? p.nama : p.t;
-        var balas = function() { var t = dataset[tb] || { data: [] }; cb(JSON.stringify({ status: true, tb: tb, tipe: t.tipe, data: t.data })); };
-        if (!/^(create|update|delete)$/.test(p.mod)) { setTimeout(balas, 0); return; }
-        var ids = p.mod === 'delete' ? String(p.id).split(',') : [p.id];
-        ids.reduce(function(antre, id) { return antre.then(function() { return post({ t: tb, mod: p.mod, id: id, data: p.data }); }); }, Promise.resolve())
-            .then(muat).then(balas).catch(function(e) { gagal(e); muat(); });
+    /* ---- simpan/ubah/hapus: menggantikan penulisan lokal DonatJS ---- */
+    function nilai(tb, k, v) {
+        var tipe = k === 'password' ? 'text' : ui.tipe(tb, k).nama;
+        if (v === null || v === undefined) { v = ''; }
+        if (tipe === 'ref') { return Number(v) || ''; }
+        if ((tipe === 'number' || tipe === 'rp') && v !== '') { return Number(v); }
+        return String(v).trim();
+    }
+    // isian yang biasanya dilengkapi kit: slug unik dan kolom pemilik pada data baru
+    function lengkapi(p, data) {
+        var cols = kolom[p.t] || [];
+        if (cols.indexOf('slug') >= 0 && p.t !== 'aplikasi' && 'slug' in data) {
+            var dasar = auth.slugify(data.slug || data.nama) || 'item', s = dasar, n = 2;
+            while (ui.baris(p.t).some(function (r) { return r.slug === s && r.id != p.id; })) { s = dasar + '-' + n++; }
+            data.slug = s;
+        }
+        // catatan kegiatan (mis. kasir) tidak punya nama di form: pakai nama kegiatannya
+        if (p.mod === 'create' && !data.nama && data.kegiatan) { data.nama = data.kegiatan; }
+        var milik = p.mod === 'create' && (auth.aturan().milik || {})[p.t], aku = auth.akun();
+        if (milik && milik.indexOf('.') < 0 && aku && !data[milik]) { data[milik] = aku.id; }
+        return data;
+    }
+    function kirim(p) {
+        var tb = p.t, dasar = '/' + DB + '/' + tb + '/';
+        if (p.mod === 'delete') { return panggil(dasar + 'delete/' + String(p.id), {}); }
+        var lama = p.mod === 'update' ? ui.rec(tb, p.id) || {} : null, data = lengkapi(p, Object.assign({}, p.data)), body = {};
+        var cols = (kolom[tb] || []).concat(DB === 'sso' && tb === 'pengguna' ? ['password'] : []);
+        cols.forEach(function (k) {
+            if (!(k in data)) { return; }
+            var v = nilai(tb, k, data[k]);
+            if (k === 'password' && v === '') { return; }
+            if (lama ? v === nilai(tb, k, lama[k]) : v === '') { return; }
+            body[k] = v;
+        });
+        if (!lama) { return panggil(dasar + 'create', body); }
+        return Object.keys(body).length ? panggil(dasar + 'update/' + Number(p.id), body) : Promise.resolve();
+    }
+    d.service.req = function (p, callback) {
+        if (!/^(create|update|delete)$/.test(p.mod)) {
+            setTimeout(function () { callback(d.service.local(p)); }, 0); return;
+        }
+        var balas = function () { var t = dataset[p.t]; callback(JSON.stringify({ status: true, tb: p.t, tipe: t.tipe, data: t.data })); };
+        // hapus bisa ikut mengubah rincian di server, jadi muat ulang semuanya
+        kirim(p).then(function () { return p.mod === 'delete' ? muat() : muatTabel(p.t); }).then(balas).catch(function (e) {
+            if (window.katalog) { katalog.st.simpan = false; }
+            if (e.status === 401) { lupakan(); return navigate('auth/login/1'); }
+            // menandai pesan dibaca tidak boleh menghalangi pesan dibuka
+            if (e.status === 403 && p.t === 'pesan' && p.mod === 'update') { return balas(); }
+            d.info(e.message);
+        });
     };
 
-    // ganti bagian yang semula hanya jalan di peramban (terpasang sebelum script.js membuka halaman)
-    document.addEventListener('DOMContentLoaded', function() {
-        var nilai = function(id) { return d.gebi(id).value; };
+    /* ---- login, logout, akun ---- */
+    auth.login = function (ev) {
+        ev.preventDefault();
+        if (!auth.checkCap()) { return false; }
+        sso('login', { email: d.gebi('au-email').value.trim().toLowerCase(), password: d.gebi('au-pw').value })
+            .then(function (r) { return masuk(r.token); })
+            .catch(function (e) { auth.msg(e.message); auth.refreshCap(); });
+        return false;
+    };
+    auth.logout = function () {
+        lupakan(); auth._menu = null;
+        if (S.klien()) { return location.assign(appSso.server + '?logout=' + encodeURIComponent(appSso.slug)); }
+        d.info('Anda sudah keluar'); navigate(auth.rute.beranda);
+    };
+    auth.controller.register = auth.controller.forgot = function () {
+        auth.shell('Akun lembaga', 'Akun baru dan reset sandi dilakukan oleh admin di portal SSO.',
+            '<p class="au-links"><a href="javascript:void(0)" onclick="navigate(\'auth/login/1\')">Kembali ke halaman masuk</a></p>');
+    };
 
-        auth.login = function(ev) {
-            ev.preventDefault();
-            if (!auth.checkCap()) { return false; }
-            post({ mod: 'login', data: { email: nilai('au-email').trim(), password: nilai('au-pw') } })
-                .then(function(j) { simpan('token', j.token); ke(auth.rute.setelah); })
-                .catch(function(e) { auth.msg(e.message); auth.refreshCap(); });
-            return false;
-        };
-        auth.logout = keluar;
-        auth.register = function(ev) {
-            ev.preventDefault();
-            var o = { nama: nilai('au-name').trim(), email: nilai('au-email').trim(), password: nilai('au-pw') };
-            if (!auth.cekPw(o.password, nilai('au-pw2')) || !auth.checkCap()) { return false; }
-            post({ mod: 'register', data: o })
-                .then(function() { auth.flash = 'Akun berhasil dibuat. Silakan masuk.'; navigate('auth/login/1'); })
-                .catch(function(e) { auth.msg(e.message); auth.refreshCap(); });
-            return false;
-        };
-        auth.forgot = function(ev) { ev.preventDefault(); auth.msg('Untuk mengganti kata sandi, hubungi admin.', 'ok'); return false; };
-
-        if (window.lms) {
-            var c = lms.controller, aksi = function(body, sesudah) { post(body).then(function(j) { return muat().then(function() { sesudah(j); }); }).catch(gagal); };
-            c.ikut = function(kid) { aksi({ mod: 'daftar', data: { kursus_id: kid } }, function() { navigate('lms/belajar/' + kid); }); };
-            c.tandai = function(kid, mid) { aksi({ mod: 'tandai', data: { kursus_id: kid, materi_id: mid } }, function() { c.belajar(String(kid)); }); };
-            c.kumpul = function(kid) {
-                clearInterval(lms._t);
-                var p = lms.model.daftar(kid), st = p && c.ambil(p);
-                if (!st) { return; }
-                aksi({ mod: 'ujian', data: { kursus_id: kid, jawaban: st.jawab } }, function(j) {
-                    c.simpan(p, null);
-                    if (j.lulus) { d.info('Lulus dengan nilai ' + j.nilai); navigate('lms/sertifikat/1'); }
-                    else { d.info('Nilai ' + j.nilai + ', belum lulus. Anda dapat mengulang.'); c.ujian(String(kid)); }
+    if (PORTAL) {
+        /* ---- penerbit SSO: kode sekali pakai dari server ---- */
+        S.proses = function () {
+            var m = S.ingat(S.MINTA); if (!m) { return false; }
+            if (Date.now() - m.at > (appSso.tunggu || 600000)) { S.ingat(S.MINTA, null); return false; }
+            if (!auth.session()) { return false; }
+            var slug = Object.keys(appSso.klien).filter(function (k) { return appSso.klien[k].app === m.app; })[0];
+            S.ingat(S.MINTA, null);
+            auth.shell('Mengalihkan', 'Membuka aplikasi...', '');
+            sso('otorisasi', { klien: slug, state: m.state })
+                .then(function (r) { location.replace(r.redirect); })
+                .catch(function (e) {
+                    if (e.status === 401) { S.ingat(S.MINTA, m); lupakan(); return navigate('auth/login/' + slug); }
+                    auth.shell('Akses ditolak', ui.esc(e.message), '<p class="au-links"><a href="javascript:void(0)" onclick="navigate(\'' + auth.rute.beranda + '\')">Ke Beranda</a></p>');
                 });
-            };
-            c.setel = function(ev) {
-                ev.preventDefault();
-                var f = ev.target, id = Number(f.u.value), body = { mod: 'password', id: id, data: { password: f.p.value } };
-                // admin mengganti sandinya sendiri: server meminta sandi lama
-                if (id === auth.akun().id) { body.data.lama = window.prompt('Kata sandi lama Anda:') || ''; }
-                post(body).then(function() { f.p.value = ''; d.info('Sandi tersimpan'); if (id === auth.akun().id) { keluar(); } }).catch(function(e) { d.info(e.message); });
-                return false;
-            };
-            var verifikasi = c.verifikasi;
-            c.verifikasi = function(kode) {
-                if (!kode || kode === '1') { return verifikasi(kode); }
-                post({ mod: 'verifikasi', data: { nomor: kode } }).then(function(j) {
-                    var t = dataset.sertifikat.data;
-                    if (j.data && !t.some(function(r) { return r.id === j.data.id; })) { t.push(j.data); }
-                    else if (j.data) { Object.assign(t.filter(function(r) { return r.id === j.data.id; })[0], j.data); }
-                    verifikasi(kode);
-                }).catch(gagal);
+            return true;
+        };
+        var saring = S.saring;
+        S.saring = function () {
+            if (/^\?logout/.test(location.search)) { lupakan(); }
+            return saring();
+        };
+        // menu "Sandi Akun": ganti sandi sendiri (sandi pengguna lain diatur admin lewat menu Pengguna)
+        if (window.lms) {
+            lms.controller.akun = function () {
+                var f = function (id, label, ac) { return '<div class="au-field"><label for="' + id + '">' + label + '</label><input class="input" id="' + id + '" type="password" autocomplete="' + ac + '" minlength="8" required></div>'; };
+                ui.halaman('Sandi Akun', 'Ganti kata sandi Anda', '<form onsubmit="return ssoSandi(event)">' +
+                    f('sd_lama', 'Sandi lama', 'current-password') + f('sd_baru', 'Sandi baru (min. 8 karakter)', 'new-password') +
+                    '<div class="aksi-bar"><button type="submit" class="' + css.button + '">Simpan</button></div></form>');
             };
         }
-        if (window.pesan) {
-            var kirim = pesan.controller.kirim;
-            pesan.controller.kirim = function(ev) {
-                var f = ev.target, k = /^k(\d+)$/.exec(f.elements.k.value);
-                if (!k) { return kirim(ev); }
-                ev.preventDefault();
-                post({ mod: 'siaran', data: { kursus_id: Number(k[1]), nama: f.elements.n.value, isi: f.elements.i.value } })
-                    .then(function(j) { return muat().then(function() { d.info('Pesan terkirim ke ' + j.jumlah + ' penerima'); navigate('pesan/kotak/keluar'); }); }).catch(gagal);
-                return false;
-            };
-        }
+        window.ssoSandi = function (ev) {
+            ev.preventDefault();
+            sso('sandi', { lama: d.gebi('sd_lama').value, baru: d.gebi('sd_baru').value })
+                .then(function () { d.info('Sandi diganti'); ev.target.reset(); })
+                .catch(function (e) { d.info(e.message); });
+            return false;
+        };
+        auth.controller.publik = function () { auth.shell('Profil publik', 'Belum tersedia.', ''); };
+    } else {
 
-        // foto profil: pemilihan dan pengecilan memakai ui.pilihFoto milik kit; hanya tempat simpannya yang diganti, dari localStorage ke D1.
-        // pengguna.foto berisi kode, gambarnya di /api/foto/<kode>; server menolak berkas di atas 100 KB.
-        var alamatFoto = function(r) { return r && r.foto ? '/api/foto/' + r.foto : ''; };
-        if (window.beranda) {
-            var ubahFoto = function(gambar, pesan) {
-                post({ mod: 'foto_simpan', data: { gambar: gambar } }).then(muat).then(function() { d.info(pesan); beranda.view.profil(); }).catch(gagal);
-            };
-            beranda.model.foto = function() { return alamatFoto(window.auth && auth.akun()); };      // dibaca chip kepala halaman, kartu profil, dan kelengkapan profil
-            beranda.controller.foto = function() { ui.pilihFoto(function(img) { ubahFoto(img, 'Foto profil diganti'); }, 256); };
-            beranda.controller.hapusFoto = function() { ubahFoto('', 'Foto profil dihapus, memakai inisial'); };
-        }
-        // profil publik (?auth/publik/<slug>): foto pemilik menggantikan logo pada kartu auth.shell bila ada
-        if (window.auth && window.profilPublik) {
-            var fotoPublik = '', publik = auth.controller.publik, shell = auth.shell;
-            auth.controller.publik = function(slug) {
-                var P = profilPublik, A = appAkses, s = String(slug || '').toLowerCase();
-                fotoPublik = alamatFoto(ui.baris(A.tb).filter(function(r) { return String(r[P.slug]).toLowerCase() === s && r[P.status] === P.terbuka; })[0]);
-                try { publik(slug); } finally { fotoPublik = ''; }
-            };
-            auth.shell = function() {
-                shell.apply(auth, arguments);
-                var im = fotoPublik && document.querySelector('.au-logo img');
-                if (im) { im.removeAttribute('data-src'); im.width = im.height = 72; im.style.cssText = 'border-radius:50%;object-fit:cover'; im.src = fotoPublik; }
-            };
-        }
+       
+        /* ---- klien SSO: tukar kode dari portal menjadi token ---- */
+
+var POPUP = window.name === 'sso-login' && !!window.opener;
+var PWA = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+var pindah = window.navigate;
+window.navigate = function (rute) {
+    if (!PWA && !POPUP && !saya && /^auth\/login/.test(rute)) {
+        var w = window.open(location.pathname + '?auth/login/1', 'sso-login', 'width=480,height=680');
+        if (w) { w.focus(); return; }
+    }
+    return pindah.apply(this, arguments);
+};
+       
+        var h = /^#sso=([\w-]+\.[\w-]+\.[\w-]+)&state=([a-f0-9]{32})$/.exec(location.hash);
+        if (h) { history.replaceState(null, '', location.pathname + location.search); }
+        S.terima = function () {
+            if (auth.session()) { return navigate(auth.rute.setelah); }
+            var state = S.ingat(S.STATE); S.ingat(S.STATE, null);
+            var kode = h && h[2] === state ? h[1] : ''; h = null;
+            if (!kode) { return S.gagal('Permintaan login tidak cocok.'); }
+            auth.shell('Masuk', 'Memeriksa akun...', '');
+            sso('tukar', { klien: DB, kode: kode })
+                .then(function (r) {
+                    if (!POPUP) { return masuk(r.token); }
+                    simpanToken(r.token);
+                    window.opener.location.reload();
+                    window.close();
+                })
+                .catch(function (e) { S.gagal(e.message); });
+        };
+    }
+
+    // alur belajar yang menulis dari peramban belum didukung server (kunci jawaban tidak dikirim ke mahasiswa)
+    if (window.appLms && window.lms) {
+        lms.controller.ikut = lms.controller.tandai = function () { d.info('Belum tersedia. Pendaftaran dan progres dicatat admin.'); };
+        lms.controller.ujian = lms.controller.mulai = function () {
+            lms.view.kosong('Ujian belum tersedia', 'Ujian online menunggu penilaian di server.');
+        };
+    }
+
+    // kit menulis "mode dataset" di kaki sidebar; ganti dengan nama organisasi
+    document.addEventListener('DOMContentLoaded', function () {
+        var f = document.querySelector('#menu .sidebar-footer');
+        if (f) { f.textContent = appInfo.organisasi; }
     });
 
-    // halaman Unduhan (?m_unduhan/m_unduhan/1): admin memakai tabel kit untuk mengubah data; semua orang lainnya (tamu, mahasiswa, dosen)
-    // melihat kartu berkas yang hanya bisa diunduh. Server tetap menolak tulis selain admin, jadi ini hanya soal tampilan.
-    // Tampilannya dari komponen bersama kit (ui.halaman, ui.kisi, ui.kartu, ui.unduh); tidak ada CSS atau pemantau DOM di sini.
-    document.addEventListener('DOMContentLoaded', function() {
-        var M = window.m_unduhan;
-        if (!M || !window.ui || !ui.kartu) { return; }
-        var admin = function() {
-            var a = window.auth && auth.akun && auth.akun();
-            var r = a && dataset.pengguna && dataset.pengguna.data.filter(function(p) { return p.id === a.id; })[0];
-            return !!(r && r.peran === 'admin') || !!(a && a.peran === 'admin');
-        };
-        var e = ui.esc, GAMBAR = /^(png|jpe?g|gif|webp|svg|avif)$/i;
-        var kartu = function(r) {
-            var m = /\.([a-z0-9]+)(?:\?|$)/i.exec(r.berkas || ''), ekst = m ? m[1].toUpperCase() : 'BERKAS';
-            // pratinjau hanya untuk gambar; bila gagal dimuat, gambar dibuang dan kartu tetap berlatar ikon berkas
-            var thumb = GAMBAR.test(ekst) && ui.urlAman(r.berkas) ? '<img class="kartu-gambar" src="' + e(r.berkas) + '" alt="Pratinjau ' + e(r.nama) + '" loading="lazy" onerror="this.remove()">' : '';
-            return ui.kartu('file', e(r.nama), thumb + ui.badge(ekst, 'var(--pColor)') + '<p>' + e(r.keterangan || '') + '</p><div class="aksi-bar">' + ui.unduh('Unduh', r.berkas) + '</div>', { kelas: 'tetap' });
-        };
-        var lihat = function() {
-            var t = dataset.unduhan && dataset.unduhan.data || [], urut = [], per = {};
-            t.forEach(function(r) { var j = r.jenis || 'Lainnya'; if (!per[j]) { per[j] = []; urut.push(j); } per[j].push(r); });
-            ui.halaman('Unduhan', 'Klik Unduh untuk menyimpan berkas ke perangkat Anda.', t.length ? urut.map(function(j) {
-                return '<h3>' + e(j) + '</h3>' + ui.kisi(per[j].map(kartu));
-            }).join('') : '<p>Belum ada berkas.</p>');
-        };
-        // rute m_unduhan/m_unduhan/1 memanggil controller ini (dan crud.js memanggilnya lagi sesudah hapus); admin tetap ke halaman tabel kit
-        var tabel = M.controller.m_unduhan;
-        M.controller.m_unduhan = function(p) { if (admin()) { return tabel(p); } lihat(); };
-    });
+    /* ---- rute baru dijalankan setelah data dari server termuat ---- */
+    var rute = window.url, siap = muat();
+    window.url = function () { var a = arguments; siap.then(function () { rute.apply(null, a); }); };
 })();
